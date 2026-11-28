@@ -1,45 +1,53 @@
 # AmongJumps
 
-**AmongJumps** is a 2D side-scrolling game built with C++ and SDL3.
+A 2D side-scrolling platformer prototype built with C++ and SDL3.
 
-## Overview
+## About
 
-The project uses SDL3 for window creation, rendering, and event handling, with SDL3_image for loading image assets. It currently renders an idle character sprite in a 800 × 640 logical window.
+AmongJumps is an early-stage game project currently using SDL3 and SDL3_image to create a window, render a pixel-art character, and handle basic input and lifecycle events.
 
-## Features
+## Current Features
 
-- SDL3 window and renderer setup
-- Resizable window with letterbox presentation
-- PNG texture loading through SDL3_image
-- Pixel-art scaling with nearest-neighbor filtering
-- Escape-key and window-close handling
+- SDL3 window and renderer
+- Resizable 800 × 640 logical presentation
+- PNG texture loading with SDL3_image
+- Nearest-neighbor pixel-art scaling
+- Window-close and Escape-key handling
 
 ## Controls
 
 | Key | Action |
-| --- | --- |
-| <kbd>Esc</kbd> | Quit the game |
+| :-- | :-- |
+| **Escape** | Exit the game |
 
 ## Requirements
 
-- C++17-compatible compiler
-- SDL3
-- SDL3_image
+Before building, install:
 
-### Ubuntu/Debian
+- A C++17-compatible compiler
+- SDL3 development libraries
+- SDL3_image development libraries
+
+On Ubuntu or Debian:
 
 ```bash
 sudo apt install libsdl3-dev libsdl3-image-dev
 ```
 
-Package names can vary by distribution.
+Package names may differ on other distributions.
 
 ## Build
 
-From the project directory:
+Run from the project root:
 
 ```bash
 g++ -std=c++17 main.cpp -lSDL3 -lSDL3_image -o AmongJumps
+```
+
+If SDL3 package metadata is available, you can also use:
+
+```bash
+g++ -std=c++17 main.cpp $(pkg-config --cflags --libs sdl3 sdl3-image) -o AmongJumps
 ```
 
 ## Run
@@ -48,31 +56,32 @@ g++ -std=c++17 main.cpp -lSDL3 -lSDL3_image -o AmongJumps
 ./AmongJumps
 ```
 
-Alternatively, run the prebuilt executable included in the repository:
+> Run the executable from the project root so relative asset paths, such as `assets/idle.png`, resolve correctly.
 
-```bash
-./main
-```
-
-## Project Structure
+## Project Layout
 
 ```text
-.
+AmongJumps/
 ├── assets/
-│   └── idle.png
-├── main
-├── main.cpp
+│   └── idle.png       # Character sprite
+├── AmongJumps         # Prebuilt executable
+├── main.cpp           # Application source
+├── LICENSE            # GNU GPL version 3 or later
 └── README.md
 ```
 
-## Assets
+## Development Roadmap
 
-Keep the game's runtime assets in the `assets` directory. The executable loads `assets/idle.png` relative to the current working directory, so run the game from the project root.
-
-## Development Status
-
-This repository contains an early SDL3 prototype. Gameplay systems such as player movement, jumping, scrolling, collisions, enemies, and level progression are planned for future development.
+- Player movement and jumping
+- Side-scrolling camera
+- Platforms and collision detection
+- Enemy characters and hazards
+- Multiple levels
+- Score and game-state screens
+- Sound and additional animation
 
 ## License
 
-Add a license if you intend to distribute or open-source the project.
+AmongJumps is free software licensed under the **GNU General Public License v3 or later**. You can redistribute it and/or modify it under the terms of the GNU GPL as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the [GNU General Public License](LICENSE) for the full terms.
