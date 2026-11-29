@@ -41,13 +41,16 @@ struct GameObject {
     std::vector<Animation> animations;
     int currentAnimation;
     SDL_Texture* texture;
+    bool dynamic;
+    SDL_FRect collisionBox;
 
-    GameObject() : data{.level = LevelData()} {
+    GameObject() : data{.level = LevelData()}, collisionBox{0.0f, 0.0f, 32.0f, 32.0f} {
         type = ObjectType::level;
         direction = 1.0f;
         maxSpeedX = 0.0f;
         position = velocity = acceleration = glm::vec2(0.0f, 0.0f);
         currentAnimation = -1;
         texture = nullptr;
+        dynamic = false;
     }
 };

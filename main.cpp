@@ -43,7 +43,7 @@ struct Resources {
     std::vector<Animation> animations;
 
     std::vector<SDL_Texture*> textures;
-    SDL_Texture *idleTexture, *runTexture;
+    SDL_Texture *idleTexture, *runTexture, *groundTexture, *grassTexture, *stoneTexture, *brickTexture;
 
     SDL_Texture* loadTexture(SDL_Renderer* renderer, const std::string &filepath) {
         SDL_Texture* texture = IMG_LoadTexture(renderer, filepath.c_str());
@@ -57,8 +57,12 @@ struct Resources {
         animations[ANIM_PLAYER_IDLE] = Animation(1, 1.0f);
         animations[ANIM_PLAYER_RUN] = Animation(2, 0.5f);
 
-        idleTexture = loadTexture(state.renderer, "assets/idle.png");
-        runTexture = loadTexture(state.renderer, "assets/run.png");
+        idleTexture = loadTexture(state.renderer,   "assets/idle.png");
+        runTexture = loadTexture(state.renderer,    "assets/run.png");
+        groundTexture = loadTexture(state.renderer, "assets/tiles/ground.png");
+        grassTexture = loadTexture(state.renderer,  "assets/tiles/grass.png");
+        stoneTexture = loadTexture(state.renderer,  "assets/tiles/stone.png");
+        brickTexture = loadTexture(state.renderer,  "assets/tiles/brick.png");
     }
 
     void unload() {
@@ -72,6 +76,8 @@ bool initialize(SDLState& state);
 void cleanup(SDLState& state);
 void drawObject(const SDLState &state, GameState &gs, GameObject &obj, float deltaTime);
 void update(const SDLState &state, GameState &gs, Resources &resources, GameObject &obj, float deltaTime);
+void createTiles(const SDLState &state, GameState &gs, const Resources &resources);
+void checkCollision(const SDLState &state, GameState &gs, Resources &resources, GameObject &objA, GameObject &objB, float deltaTime);
 
 int main(int argc, char* argv[]) {
 
@@ -91,17 +97,7 @@ int main(int argc, char* argv[]) {
 
     // Setup game data
     GameState gs;
-
-    // Create our player
-    GameObject player;
-    player.type = ObjectType::player;
-    player.data.player = PlayerData();
-    player.texture = resources.idleTexture;
-    player.animations = resources.animations;
-    player.currentAnimation = resources.ANIM_PLAYER_IDLE;
-    player.acceleration = glm::vec2(300.0f, 0.0f);
-    player.maxSpeedX = 100.0f;
-    gs.layers[LAYER_IDX_CHARACTERS].push_back(player);  
+    createTiles(state, gs, resources);
 
     uint64_t prevTime = SDL_GetTicks();
 
@@ -232,6 +228,11 @@ void drawObject(const SDLState &state, GameState &gs, GameObject &obj, float del
 
 void update(const SDLState &state, GameState &gs, Resources &resources, GameObject &obj, float deltaTime) {
     
+    if (obj.dynamic) {
+        // Apply gravity to the player
+        obj.velocity += glm::vec2(0.0f, 500.0f) * deltaTime;
+    }
+
     if (obj.type == ObjectType::player) {
         
         float currentDirection = 0.0f;
@@ -284,8 +285,128 @@ void update(const SDLState &state, GameState &gs, Resources &resources, GameObje
         if (std::abs(obj.velocity.x) > obj.maxSpeedX) {
             obj.velocity.x = currentDirection * obj.maxSpeedX;
         }
+    }
 
-        // Add velocity to the position
-        obj.position += obj.velocity * deltaTime;
+    // Add velocity to the position
+    obj.position += obj.velocity * deltaTime;
+
+    // Handle collisions with level objects
+    for (auto &layer : gs.layers) {
+        for (GameObject &objB : layer) {
+            if (&obj != &objB) {
+                checkCollision(state, gs, resources, obj, objB, deltaTime);
+            }
+        }
+    }
+}
+
+void collisionResponse(const SDLState &state, GameState &gs, Resources &resources, SDL_FRect rectA, SDL_FRect rectB, SDL_FRect intersection, GameObject &objA, GameObject &objB, float deltaTime) {
+
+    if (objA.type == ObjectType::player) {
+        switch (objB.type) {
+            case ObjectType::level: {
+                
+                if (intersection.w < intersection.h) {
+                    if (objA.velocity.x > 0) {              // Going to the right
+                        objA.position.x -= intersection.w;     // Move the player back to the left by the width of the intersection
+                    } else if (objA.velocity.x < 0) {   // Going to the left
+                        objA.position.x += intersection.w;     // Move the player back to the right by the width of the intersection
+                    }
+                    objA.velocity.x = 0;
+                } else if (intersection.h < intersection.w) {
+                    // Vertical collision
+                    if (objA.velocity.y > 0) {
+                        objA.position.y -= intersection.h; // Move the player back up by the height of the intersection
+                    } else if (objA.velocity.y < 0) {
+                        objA.position.y += intersection.h; // Move the player back down by the height of the intersection
+                    }
+                    objA.velocity.y = 0;
+                }
+                break;
+            }
+        }
+    }
+}
+
+void checkCollision(const SDLState &state, GameState &gs, Resources &resources, GameObject &a, GameObject &b, float deltaTime) {
+    
+    SDL_FRect rectA {
+        .x = a.position.x + a.collisionBox.x,
+        .y = a.position.y + a.collisionBox.y,
+        .w = a.collisionBox.w,
+        .h = a.collisionBox.h
+    };
+
+    SDL_FRect rectB {
+        .x = b.position.x, .y = b.position.y,
+        .w = TILE_SIZE, .h = TILE_SIZE
+    };
+
+    SDL_FRect intersection { 0 };
+    if (SDL_GetRectIntersectionFloat(&rectA, &rectB, &intersection)) {
+        // Found intersection, resolve collision
+        collisionResponse(state, gs, resources, rectA, rectB, intersection, a, b, deltaTime);
+    }
+}
+
+void createTiles(const SDLState &state, GameState &gs, const Resources &resources) {
+
+    /*
+    1 - Ground
+    2 - Stone
+    3 - Enemy
+    4 - Player
+    5 - Grass
+    6 - Brick
+    */
+
+    short map[MAP_ROWS][MAP_COLS] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    };
+
+    const auto createObject = [&state](int row, int col, SDL_Texture* texture, ObjectType type) {
+        GameObject o;
+        o.type = type;
+        o.position = glm::vec2(col * TILE_SIZE, state.logicalHeight - (MAP_ROWS - row) * TILE_SIZE);
+        o.texture = texture;
+        o.collisionBox = { .x = 0.0f, .y = 0.0f, .w = TILE_SIZE, .h = TILE_SIZE };
+        return o;
+    };
+
+    for (int row = 0; row < MAP_ROWS; ++row) {
+        for (int col = 0; col < MAP_COLS; ++col) {
+            switch (map[row][col]) {
+                case 1: // Ground
+                {
+                    GameObject o = createObject(row, col, resources.grassTexture, ObjectType::level);
+                    gs.layers[LAYER_IDX_LEVEL].push_back(o);
+                    break;
+                }
+                case 2: // Stone
+                {
+                    GameObject o = createObject(row, col, resources.stoneTexture, ObjectType::level);
+                    gs.layers[LAYER_IDX_LEVEL].push_back(o);
+                    break;
+                }
+                case 4: // Player
+                {
+                    // Create our player
+                    GameObject player = createObject(row, col, resources.idleTexture, ObjectType::player);
+                    player.data.player = PlayerData();
+                    player.animations = resources.animations;
+                    player.currentAnimation = resources.ANIM_PLAYER_IDLE;
+                    player.acceleration = glm::vec2(300.0f, 0.0f);
+                    player.maxSpeedX = 100.0f;
+                    player.dynamic = true;
+                    player.collisionBox = { .x = 8.0f, .y = 8.0f, .w = 16.0f, .h = 22.0f };
+                    gs.layers[LAYER_IDX_CHARACTERS].push_back(player);
+                    break;
+                }
+            }
+        }
     }
 }
