@@ -248,7 +248,7 @@ int main(int argc, char* argv[]) {
 
         // Display some debug info
         SDL_SetRenderDrawColor(state.renderer, white.r, white.g, white.b, white.a);
-        SDL_RenderDebugText(state.renderer, 5, 5, std::format("State: {}", gs.player().data.player.state == PlayerState::idle ? "Idle" : gs.player().data.player.state == PlayerState::running ? "Running" : "Jumping").c_str());
+        SDL_RenderDebugText(state.renderer, 5, 5, std::format("State: {}, Bullets: {}, Grounded: {}", static_cast<int>(gs.player().data.player.state), gs.spits.size(), gs.player().grounded).c_str());
         
         SDL_RenderPresent(state.renderer);
         prevTime = nowTime;
@@ -345,6 +345,34 @@ void update(const SDLState &state, GameState &gs, Resources &res, GameObject &ob
 			obj.data.player.slideTimer = std::max(0.0f, obj.data.player.slideTimer - deltaTime);
 		}
 
+        Timer &weaponTimer = obj.data.player.weaponTimer;
+        weaponTimer.step(deltaTime); 
+
+        const auto handleSpitting = [&state, &gs, &res, &obj, &weaponTimer]() {
+            if (state.keys[SDL_SCANCODE_LCTRL]) {
+                if (weaponTimer.isTimeout()) {
+                    weaponTimer.reset();
+                    GameObject spit;
+                    spit.type = ObjectType::spit;
+                    spit.direction = gs.player().direction;
+                    spit.texture = res.texSpit;
+                    spit.currentAnimation = res.ANIM_SPIT_MOVING;
+                    spit.collider = SDL_FRect { .x = 0, .y = 0, .w = static_cast<float>(res.texSpit->w), .h = static_cast<float>(res.texSpit->h) };
+                    spit.velocity = glm::vec2(obj.velocity.x + 600.0f * obj.direction, 0.0f);
+                    spit.dynamic = true;
+                    spit.gravityFactor = 0.0f;
+                    spit.animations = res.spitAnimations;
+                    // Adjust bullet position to be at the player's mouth
+                    const float left = 0.0f;
+                    const float right = 2.0f;
+                    const float t = (obj.direction + 1) / 2.0f; // Returns a value between 0 and 1 based on the direction
+                    const float xOffset = left + right * t;
+                    spit.position = glm::vec2(obj.position.x + xOffset, obj.position.y + TILE_SIZE / 2.0f - 10);
+                    gs.spits.push_back(spit);
+                }
+            }
+        };
+
 		switch (obj.data.player.state)
 		{
 			case PlayerState::idle:
@@ -374,19 +402,7 @@ void update(const SDLState &state, GameState &gs, Resources &res, GameObject &ob
 					}
 				}
 
-                if (state.keys[SDL_SCANCODE_LCTRL]) {
-                    // Spawn spits
-                    GameObject spit;
-                    spit.type = ObjectType::spit;
-                    spit.direction = gs.player().direction;
-                    spit.texture = res.texSpit;
-                    spit.currentAnimation = res.ANIM_SPIT_MOVING;
-                    spit.collider = SDL_FRect { .x = 0, .y = 0, .w = static_cast<float>(res.texSpit->w), .h = static_cast<float>(res.texSpit->h) };
-                    spit.velocity = glm::vec2(obj.velocity.x + 600.0f * obj.direction, 0.0f);
-                    spit.animations = res.spitAnimations;
-                    spit.position = obj.position;
-                    gs.spits.push_back(spit);
-                }
+                handleSpitting();
 
                 obj.texture = res.idleTexture;
                 obj.currentAnimation = res.ANIM_PLAYER_IDLE;
@@ -400,6 +416,8 @@ void update(const SDLState &state, GameState &gs, Resources &res, GameObject &ob
                     obj.data.player.state = PlayerState::idle;
 				}
 
+                handleSpitting();
+
 				if (obj.data.player.slideTimer > 0.0f) {
                     obj.texture = res.slideTexture;
                     obj.currentAnimation = res.ANIM_PLAYER_SLIDE;
@@ -412,6 +430,7 @@ void update(const SDLState &state, GameState &gs, Resources &res, GameObject &ob
 			}
 			case PlayerState::jumping:
 			{
+                handleSpitting();
 				break;
 			}
 		}
@@ -423,11 +442,14 @@ void update(const SDLState &state, GameState &gs, Resources &res, GameObject &ob
 	}
 
 	// physics and collision detection
-	// add acceleration to velocity
-	obj.velocity += currentDirection * obj.acceleration * deltaTime;
-	if (std::abs(obj.velocity.x) > obj.maxSpeedX)
+    // add acceleration to player velocity
+    if (obj.type == ObjectType::player)
 	{
-		obj.velocity.x = currentDirection * obj.maxSpeedX;
+        obj.velocity += currentDirection * obj.acceleration * deltaTime;
+        if (std::abs(obj.velocity.x) > obj.maxSpeedX)
+        {
+            obj.velocity.x = currentDirection * obj.maxSpeedX;
+        }
 	}
 
 	// apply gravity
