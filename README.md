@@ -17,7 +17,8 @@ AmongJumps is a small 2D platformer prototype written in C++ with SDL3 and SDL3_
 | :-- | :-- |
 | **A** | Move left |
 | **D** | Move right |
-| **Space** | Jump (release before jumping again) |
+| **W** | Jump (release before jumping again) |
+| **Space** | Spit |
 | **Escape** | Exit |
 
 ## Requirements

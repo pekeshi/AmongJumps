@@ -21,7 +21,7 @@ struct PlayerData
 	bool jumpKeyHeld;
     Timer weaponTimer;
 
-	PlayerData() : state(PlayerState::idle), jumpBufferTimer(0.0f), slideTimer(0.0f), jumpKeyHeld(false), weaponTimer(0.1f) {}
+	PlayerData() : state(PlayerState::idle), jumpBufferTimer(0.0f), slideTimer(0.0f), jumpKeyHeld(false), weaponTimer(0.6f) {}
 };
 
 struct LevelData {};

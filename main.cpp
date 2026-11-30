@@ -53,6 +53,9 @@ struct Resources {
     const int ANIM_PLAYER_IDLE = 0;
     const int ANIM_PLAYER_RUN = 1;
     const int ANIM_PLAYER_SLIDE = 2;
+    const int ANIM_PLAYER_SPIT = 3;
+    const int ANIM_PLAYER_SLIDE_SPIT = 4;
+    const int ANIM_PLAYER_RUN_SPIT = 5;
     std::vector<Animation> animations;
     const int ANIM_SPIT_MOVING = 0;
     const int ANIM_SPIT_SPLAT = 1;
@@ -72,7 +75,10 @@ struct Resources {
                 *texBg3,
                 *texBg4,
                 *texSpit,
-                *texSpitSplat;
+                *texSpitSplat,
+                *spittingTexture,
+                *slideSpittingTexture,
+                *runSpittingTexture;
 
     SDL_Texture* loadTexture(SDL_Renderer* renderer, const std::string &filepath) {
         SDL_Texture* texture = IMG_LoadTexture(renderer, filepath.c_str());
@@ -82,28 +88,34 @@ struct Resources {
     };
 
     void load(SDLState& state) {
-        animations.resize(3);
-        animations[ANIM_PLAYER_IDLE]    = Animation(1, 1.0f);
-        animations[ANIM_PLAYER_RUN]     = Animation(2, 0.5f);
-		animations[ANIM_PLAYER_SLIDE]   = Animation(1, 1.0f);
+        animations.resize(6);
+        animations[ANIM_PLAYER_IDLE]        = Animation(1, 1.0f);
+        animations[ANIM_PLAYER_RUN]         = Animation(2, 0.5f);
+		animations[ANIM_PLAYER_SLIDE]       = Animation(1, 1.0f);
+        animations[ANIM_PLAYER_SPIT]        = Animation(5, 0.5f);
+        animations[ANIM_PLAYER_SLIDE_SPIT]  = Animation(5, 0.5f);
+        animations[ANIM_PLAYER_RUN_SPIT]    = Animation(4, 0.5f);
         spitAnimations.resize(2);
         spitAnimations[ANIM_SPIT_MOVING]    = Animation(1, 0.05f);
         spitAnimations[ANIM_SPIT_SPLAT]     = Animation(1, 0.15f);
 
-        idleTexture     = loadTexture(state.renderer,   "assets/idle.png");
-        runTexture      = loadTexture(state.renderer,   "assets/run.png");
-        slideTexture    = loadTexture(state.renderer,   "assets/slide.png");
-        groundTexture   = loadTexture(state.renderer,   "assets/tiles/ground.png");
-        grassTexture    = loadTexture(state.renderer,   "assets/tiles/grass.png");
-        fgGrassTexture  = loadTexture(state.renderer,   "assets/tiles/foregroundgrass.png");
-        stoneTexture    = loadTexture(state.renderer,   "assets/tiles/stone.png");
-        brickTexture    = loadTexture(state.renderer,   "assets/tiles/brick.png");
-        texBg1          = loadTexture(state.renderer,   "assets/bg/bg_layer1.png");
-        texBg2          = loadTexture(state.renderer,   "assets/bg/bg_layer2.png");
-        texBg3          = loadTexture(state.renderer,   "assets/bg/bg_layer3.png");
-        texBg4          = loadTexture(state.renderer,   "assets/bg/bg_layer4.png");
-        texSpit         = loadTexture(state.renderer,   "assets/spit.png");
-        texSpitSplat    = loadTexture(state.renderer,   "assets/spitsplat.png");
+        idleTexture     = loadTexture(state.renderer,       "assets/idle.png");
+        runTexture      = loadTexture(state.renderer,       "assets/running.png");
+        slideTexture    = loadTexture(state.renderer,       "assets/slide.png");
+        groundTexture   = loadTexture(state.renderer,       "assets/tiles/ground.png");
+        grassTexture    = loadTexture(state.renderer,       "assets/tiles/grass.png");
+        fgGrassTexture  = loadTexture(state.renderer,       "assets/tiles/foregroundgrass.png");
+        stoneTexture    = loadTexture(state.renderer,       "assets/tiles/stone.png");
+        brickTexture    = loadTexture(state.renderer,       "assets/tiles/brick.png");
+        texBg1          = loadTexture(state.renderer,       "assets/bg/bg_layer1.png");
+        texBg2          = loadTexture(state.renderer,       "assets/bg/bg_layer2.png");
+        texBg3          = loadTexture(state.renderer,       "assets/bg/bg_layer3.png");
+        texBg4          = loadTexture(state.renderer,       "assets/bg/bg_layer4.png");
+        texSpit         = loadTexture(state.renderer,       "assets/spit.png");
+        texSpitSplat    = loadTexture(state.renderer,       "assets/spitsplat.png");
+        spittingTexture = loadTexture(state.renderer,       "assets/spitting.png");
+        slideSpittingTexture = loadTexture(state.renderer,  "assets/slidespitting.png");
+        runSpittingTexture   = loadTexture(state.renderer,  "assets/runningspitting.png");
 
     }
 
@@ -348,8 +360,12 @@ void update(const SDLState &state, GameState &gs, Resources &res, GameObject &ob
         Timer &weaponTimer = obj.data.player.weaponTimer;
         weaponTimer.step(deltaTime); 
 
-        const auto handleSpitting = [&state, &gs, &res, &obj, &weaponTimer]() {
-            if (state.keys[SDL_SCANCODE_LCTRL]) {
+        const auto handleSpitting = [&state, &gs, &res, &obj, &weaponTimer](SDL_Texture *tex, SDL_Texture *spitTex, int animIndex, int spitAnimIndex) {
+            if (state.keys[SDL_SCANCODE_SPACE]) {
+                
+                // Set spitting texture and animation
+                obj.texture = spitTex;
+                obj.currentAnimation = spitAnimIndex;
                 if (weaponTimer.isTimeout()) {
                     weaponTimer.reset();
                     GameObject spit;
@@ -360,7 +376,7 @@ void update(const SDLState &state, GameState &gs, Resources &res, GameObject &ob
                     spit.collider = SDL_FRect { .x = 0, .y = 0, .w = static_cast<float>(res.texSpit->w), .h = static_cast<float>(res.texSpit->h) };
                     spit.velocity = glm::vec2(obj.velocity.x + 600.0f * obj.direction, 0.0f);
                     spit.dynamic = true;
-                    spit.gravityFactor = 0.0f;
+                    spit.gravityFactor = 2.0f;
                     spit.animations = res.spitAnimations;
                     // Adjust bullet position to be at the player's mouth
                     const float left = 0.0f;
@@ -370,6 +386,10 @@ void update(const SDLState &state, GameState &gs, Resources &res, GameObject &ob
                     spit.position = glm::vec2(obj.position.x + xOffset, obj.position.y + TILE_SIZE / 2.0f - 10);
                     gs.spits.push_back(spit);
                 }
+            } else {
+                // Reset to normal texture and animation if not spitting
+                obj.texture = tex;
+                obj.currentAnimation = animIndex;
             }
         };
 
@@ -402,10 +422,7 @@ void update(const SDLState &state, GameState &gs, Resources &res, GameObject &ob
 					}
 				}
 
-                handleSpitting();
-
-                obj.texture = res.idleTexture;
-                obj.currentAnimation = res.ANIM_PLAYER_IDLE;
+                handleSpitting(res.idleTexture, res.spittingTexture, res.ANIM_PLAYER_IDLE, res.ANIM_PLAYER_SPIT);
 				break;
 			}
 			case PlayerState::running:
@@ -416,22 +433,19 @@ void update(const SDLState &state, GameState &gs, Resources &res, GameObject &ob
                     obj.data.player.state = PlayerState::idle;
 				}
 
-                handleSpitting();
-
-				if (obj.data.player.slideTimer > 0.0f) {
-                    obj.texture = res.slideTexture;
-                    obj.currentAnimation = res.ANIM_PLAYER_SLIDE;
+                // Moving in the opposite direction of velocity, sliding
+                if (obj.velocity.x * obj.direction < 0 && obj.grounded) {
+                    handleSpitting(res.slideTexture, res.slideSpittingTexture, res.ANIM_PLAYER_SLIDE, res.ANIM_PLAYER_SLIDE_SPIT);
                 } else {
-                    obj.texture = res.runTexture;
-                    obj.currentAnimation = res.ANIM_PLAYER_RUN;
+                    handleSpitting(res.runTexture, res.runSpittingTexture, res.ANIM_PLAYER_RUN, res.ANIM_PLAYER_RUN_SPIT);
                 }
 
 				break;
 			}
 			case PlayerState::jumping:
 			{
-                handleSpitting();
-				break;
+                handleSpitting(res.runTexture, res.runSpittingTexture, res.ANIM_PLAYER_RUN, res.ANIM_PLAYER_RUN_SPIT);
+                break;
 			}
 		}
 	}
@@ -574,7 +588,23 @@ void update(const SDLState &state, GameState &gs, Resources &res, GameObject &ob
 
 	if (obj.type == ObjectType::player)
 	{
-		if (obj.data.player.state != PlayerState::jumping && obj.data.player.slideTimer > 0.0f)
+        const bool isSpitting = state.keys[SDL_SCANCODE_SPACE];
+        if (isSpitting && obj.data.player.state == PlayerState::idle)
+        {
+            obj.texture = res.spittingTexture;
+            obj.currentAnimation = res.ANIM_PLAYER_SPIT;
+        }
+        else if (isSpitting && obj.data.player.state == PlayerState::running && obj.data.player.slideTimer > 0.0f)
+        {
+            obj.texture = res.slideSpittingTexture;
+            obj.currentAnimation = res.ANIM_PLAYER_SLIDE_SPIT;
+        }
+        else if (isSpitting && obj.data.player.state != PlayerState::idle)
+        {
+            obj.texture = res.runSpittingTexture;
+            obj.currentAnimation = res.ANIM_PLAYER_RUN_SPIT;
+        }
+        else if (obj.data.player.state != PlayerState::jumping && obj.data.player.slideTimer > 0.0f)
 		{
 			obj.texture = res.slideTexture;
 			obj.currentAnimation = res.ANIM_PLAYER_SLIDE;
@@ -771,7 +801,7 @@ void createTiles(const SDLState &state, GameState &gs, const Resources &resource
 void handleKeyInput(const SDLState &state, GameState &gs, GameObject &obj,
 	SDL_Scancode key, bool keyDown)
 {
-	if (obj.type == ObjectType::player && key == SDL_SCANCODE_SPACE)
+    if (obj.type == ObjectType::player && key == SDL_SCANCODE_W)
 	{
 		if (keyDown && !obj.data.player.jumpKeyHeld)
 		{
