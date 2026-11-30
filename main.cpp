@@ -31,6 +31,7 @@ struct GameState {
     std::array<std::vector<GameObject>, 2> layers;
     std::vector<GameObject> backgroundTiles;
     std::vector<GameObject> foregroundTiles;
+    std::vector<GameObject> spits;
     int playerIndex;
     SDL_FRect mapViewport; // The viewport for the map, used for camera movement
     float bg2Scroll, bg3Scroll, bg4Scroll;
@@ -46,13 +47,16 @@ struct GameState {
     }
 };
 
-void drawObject(const SDLState &state, GameState &gs, GameObject &obj, float deltaTime);
+void drawObject(const SDLState &state, GameState &gs, GameObject &obj, float width, float height, float deltaTime);
 
 struct Resources {
     const int ANIM_PLAYER_IDLE = 0;
     const int ANIM_PLAYER_RUN = 1;
     const int ANIM_PLAYER_SLIDE = 2;
     std::vector<Animation> animations;
+    const int ANIM_SPIT_MOVING = 0;
+    const int ANIM_SPIT_SPLAT = 1;
+    std::vector<Animation> spitAnimations;
 
     std::vector<SDL_Texture*> textures;
     SDL_Texture *idleTexture,
@@ -66,7 +70,9 @@ struct Resources {
                 *texBg1,
                 *texBg2,
                 *texBg3,
-                *texBg4;
+                *texBg4,
+                *texSpit,
+                *texSpitSplat;
 
     SDL_Texture* loadTexture(SDL_Renderer* renderer, const std::string &filepath) {
         SDL_Texture* texture = IMG_LoadTexture(renderer, filepath.c_str());
@@ -77,9 +83,12 @@ struct Resources {
 
     void load(SDLState& state) {
         animations.resize(3);
-        animations[ANIM_PLAYER_IDLE] = Animation(1, 1.0f);
-        animations[ANIM_PLAYER_RUN] = Animation(2, 0.5f);
-		animations[ANIM_PLAYER_SLIDE] = Animation(1, 1.0f);
+        animations[ANIM_PLAYER_IDLE]    = Animation(1, 1.0f);
+        animations[ANIM_PLAYER_RUN]     = Animation(2, 0.5f);
+		animations[ANIM_PLAYER_SLIDE]   = Animation(1, 1.0f);
+        spitAnimations.resize(2);
+        spitAnimations[ANIM_SPIT_MOVING]    = Animation(1, 0.05f);
+        spitAnimations[ANIM_SPIT_SPLAT]     = Animation(1, 0.15f);
 
         idleTexture     = loadTexture(state.renderer,   "assets/idle.png");
         runTexture      = loadTexture(state.renderer,   "assets/run.png");
@@ -93,6 +102,9 @@ struct Resources {
         texBg2          = loadTexture(state.renderer,   "assets/bg/bg_layer2.png");
         texBg3          = loadTexture(state.renderer,   "assets/bg/bg_layer3.png");
         texBg4          = loadTexture(state.renderer,   "assets/bg/bg_layer4.png");
+        texSpit         = loadTexture(state.renderer,   "assets/spit.png");
+        texSpitSplat    = loadTexture(state.renderer,   "assets/spitsplat.png");
+
     }
 
     void unload() {
@@ -181,6 +193,14 @@ int main(int argc, char* argv[]) {
             }
         }
 
+        // Update the animations for the spits
+        for (GameObject &spit : gs.spits) {
+            update(state, gs, resources, spit, deltaTime);
+            if (spit.currentAnimation != -1) {
+                spit.animations[spit.currentAnimation].step(deltaTime);
+            }
+        }
+
         // Calculate viewport position
         gs.mapViewport.x = (gs.player().position.x + TILE_SIZE / 2.0f) - gs.mapViewport.w / 2.0f;
 
@@ -207,8 +227,13 @@ int main(int argc, char* argv[]) {
         // Draw all game objects
         for (auto &layer : gs.layers) {
             for (GameObject &obj : layer) {
-                drawObject(state, gs, obj, deltaTime);
+                drawObject(state, gs, obj, TILE_SIZE, TILE_SIZE, deltaTime);
             }
+        }
+
+        // Draw all spits
+        for (GameObject &spit : gs.spits) {
+            drawObject(state, gs, spit, spit.collider.w, spit.collider.h, deltaTime);
         }
 
         // Draw foreground tiles
@@ -261,6 +286,8 @@ bool initialize(SDLState& state) {
         cleanup(state);
         initSuccess = false;    
     }
+
+    SDL_SetRenderVSync(state.renderer, 1);
     
     // Configure presentation
     SDL_SetRenderLogicalPresentation(state.renderer, state.logicalWidth, state.logicalHeight, SDL_LOGICAL_PRESENTATION_LETTERBOX);
@@ -283,14 +310,12 @@ void cleanup(SDLState& state) {
     SDL_Quit();
 }
 
-void drawObject(const SDLState &state, GameState &gs, GameObject &obj, float deltaTime) {
+void drawObject(const SDLState &state, GameState &gs, GameObject &obj, float width, float height, float deltaTime) {
 
-    const float spriteSize = 32.0f;
+    float srcX = obj.currentAnimation != -1 ? obj.animations[obj.currentAnimation].currentFrame() * width : 0.0f;
 
-    float srcX = obj.currentAnimation != -1 ? obj.animations[obj.currentAnimation].currentFrame() * spriteSize : 0.0f;
-
-    SDL_FRect src = { .x = srcX, .y = 0, .w = spriteSize, .h = spriteSize };
-    SDL_FRect dst = { .x = obj.position.x - gs.mapViewport.x, .y = obj.position.y - gs.mapViewport.y, .w = spriteSize, .h = spriteSize };
+    SDL_FRect src = { .x = srcX, .y = 0, .w = width, .h = height };
+    SDL_FRect dst = { .x = obj.position.x - gs.mapViewport.x, .y = obj.position.y - gs.mapViewport.y, .w = width, .h = height };
 
     SDL_FlipMode flipMode = obj.direction == -1.0f ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE;
     SDL_RenderTextureRotated(state.renderer, obj.texture, &src, &dst, 0, nullptr, flipMode);
@@ -348,6 +373,23 @@ void update(const SDLState &state, GameState &gs, Resources &res, GameObject &ob
 						}
 					}
 				}
+
+                if (state.keys[SDL_SCANCODE_LCTRL]) {
+                    // Spawn spits
+                    GameObject spit;
+                    spit.type = ObjectType::spit;
+                    spit.direction = gs.player().direction;
+                    spit.texture = res.texSpit;
+                    spit.currentAnimation = res.ANIM_SPIT_MOVING;
+                    spit.collider = SDL_FRect { .x = 0, .y = 0, .w = static_cast<float>(res.texSpit->w), .h = static_cast<float>(res.texSpit->h) };
+                    spit.velocity = glm::vec2(obj.velocity.x + 600.0f * obj.direction, 0.0f);
+                    spit.animations = res.spitAnimations;
+                    spit.position = obj.position;
+                    gs.spits.push_back(spit);
+                }
+
+                obj.texture = res.idleTexture;
+                obj.currentAnimation = res.ANIM_PLAYER_IDLE;
 				break;
 			}
 			case PlayerState::running:

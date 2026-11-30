@@ -9,6 +9,10 @@ enum class PlayerState
 	idle, running, jumping
 };
 
+enum class SpitState {
+    moving, colliding, inactive
+};
+
 struct PlayerData
 {
 	PlayerState state;
@@ -19,16 +23,25 @@ struct PlayerData
 };
 
 struct LevelData {};
+struct EnemyData {};
+struct SpitData {
+    SpitState state;
+    SpitData() : state(SpitState::moving) {
+        
+    } 
+};
 
 union ObjectData
 {
 	PlayerData player;
 	LevelData level;
+	EnemyData enemy;
+	SpitData spit;
 };
 
 enum class ObjectType
 {
-	player, level
+	player, level, enemy, spit
 };
 
 struct GameObject

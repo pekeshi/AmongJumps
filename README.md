@@ -1,6 +1,6 @@
 # AmongJumps
 
-AmongJumps is a small 2D platformer prototype written in C++ with SDL3 and SDL3_image. Move and jump through a tile-based level with basic collision handling and idle/run character sprites.
+AmongJumps is a small 2D platformer prototype written in C++ with SDL3 and SDL3_image. Move, jump, and slide through a tile-based level with basic collision handling and layered background art.
 
 ## Features
 
@@ -8,8 +8,8 @@ AmongJumps is a small 2D platformer prototype written in C++ with SDL3 and SDL3_
 - PNG texture loading with nearest-neighbor scaling
 - Horizontal player movement with acceleration and deceleration
 - 120 ms buffered jumping with grounded collision checks
-- Idle and two-frame running animations
-- Tile-based ground and stone platforms
+- Idle, two-frame running, and slide poses
+- Tile-based ground and stone platforms with layered backgrounds
 
 ## Controls
 
@@ -61,6 +61,8 @@ Run the game from the project root so the relative asset paths resolve:
 ├── assets/
 │   ├── idle.png
 │   ├── run.png
+│   ├── slide.png
+│   ├── bg/
 │   └── tiles/
 ├── animations.h
 ├── colors.h
