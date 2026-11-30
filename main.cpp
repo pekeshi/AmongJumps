@@ -5,6 +5,7 @@
 #include <vector>
 #include <string>
 #include <array>
+#include <format>
 #include "colors.h"
 #include "gameobject.h"
 using namespace std;
@@ -31,7 +32,11 @@ struct GameState {
     int playerIndex;
 
     GameState() {
-        playerIndex = 0; // Will change this when loading maps
+        playerIndex = -1; // Will change this when loading maps
+    }
+
+    GameObject &player() {
+        return layers[LAYER_IDX_CHARACTERS][playerIndex];
     }
 };
 
@@ -77,7 +82,10 @@ void cleanup(SDLState& state);
 void drawObject(const SDLState &state, GameState &gs, GameObject &obj, float deltaTime);
 void update(const SDLState &state, GameState &gs, Resources &resources, GameObject &obj, float deltaTime);
 void createTiles(const SDLState &state, GameState &gs, const Resources &resources);
-void checkCollision(const SDLState &state, GameState &gs, Resources &resources, GameObject &objA, GameObject &objB, float deltaTime);
+bool intersectAABB(const SDL_FRect &a, const SDL_FRect &b, glm::vec2 &overlap);
+void collisionResponse(const SDLState &state, GameState &gs, Resources &res, GameObject &objA, GameObject &objB, glm::vec2 &tentativePos, glm::vec2 normal, glm::vec2 overlap, float deltaTime);
+void checkCollision(const SDLState &state, GameState &gs, Resources &res, GameObject &a, GameObject &b, float deltaTime);
+void handleKeyInput(const SDLState &state, GameState &gs, GameObject &obj, SDL_Scancode key, bool keyDown);
 
 int main(int argc, char* argv[]) {
 
@@ -122,12 +130,16 @@ int main(int argc, char* argv[]) {
                     state.height = event.window.data2;
                     break;
                 }
-
-                case SDL_EVENT_KEY_DOWN:
-                {
+                case SDL_EVENT_KEY_DOWN: {
                     if (event.key.key == SDLK_ESCAPE) {
                         running = false;
                     }
+                    handleKeyInput(state, gs, gs.player(), event.key.scancode, true);
+                    break;
+                }
+                case SDL_EVENT_KEY_UP: {
+                    handleKeyInput(state, gs, gs.player(), event.key.scancode, false);
+                    break;
                 }
             }
         }
@@ -154,6 +166,9 @@ int main(int argc, char* argv[]) {
             }
         }
 
+        // Display some debug info
+        SDL_SetRenderDrawColor(state.renderer, white.r, white.g, white.b, white.a);
+        SDL_RenderDebugText(state.renderer, 5, 5, std::format("State: {}", gs.player().data.player.state == PlayerState::idle ? "Idle" : gs.player().data.player.state == PlayerState::running ? "Running" : "Jumping").c_str());
         
         SDL_RenderPresent(state.renderer);
         prevTime = nowTime;
@@ -226,127 +241,275 @@ void drawObject(const SDLState &state, GameState &gs, GameObject &obj, float del
     SDL_RenderTextureRotated(state.renderer, obj.texture, &src, &dst, 0, nullptr, flipMode);
 }
 
-void update(const SDLState &state, GameState &gs, Resources &resources, GameObject &obj, float deltaTime) {
-    
-    if (obj.dynamic) {
-        // Apply gravity to the player
-        obj.velocity += glm::vec2(0.0f, 500.0f) * deltaTime;
-    }
+void update(const SDLState &state, GameState &gs, Resources &res, GameObject &obj, float deltaTime)
+{
+	float currentDirection = 0;
+	if (obj.type == ObjectType::player)
+	{
+		if (state.keys[SDL_SCANCODE_A])
+		{
+			currentDirection += -1;
+		}
+		if (state.keys[SDL_SCANCODE_D])
+		{
+			currentDirection += 1;
+		}
 
-    if (obj.type == ObjectType::player) {
-        
-        float currentDirection = 0.0f;
-        
-        if (state.keys[SDL_SCANCODE_A]) {
-            currentDirection += -1.0f;
-        }
-        
-        if (state.keys[SDL_SCANCODE_D]) {
-            currentDirection += 1.0f;
-        } 
-        
-        if (currentDirection) {
-            obj.direction = currentDirection;
-        }
-        
-        switch (obj.data.player.state) {
-            case PlayerState::idle: {
-                if (currentDirection) {
-                    obj.data.player.state = PlayerState::running;
-                    obj.texture = resources.runTexture;
-                    obj.currentAnimation = resources.ANIM_PLAYER_RUN;
-                }
-                else {
-                    if (obj.velocity.x) {
-                        const float factor = obj.velocity.x > 0 ? -1.0f : 1.0f;
-                        float amount = factor * obj.acceleration.x * deltaTime;
-                        if (std::abs(obj.velocity.x) < std::abs(amount)) {
-                            obj.velocity.x = 0.0f;
-                        }
-                        else {
-                            obj.velocity.x += amount;
-                        }
-                    }
-                }
-                break;
-            }
-            case PlayerState::running: {
-                if (!currentDirection) {
-                    obj.data.player.state = PlayerState::idle;
-                    obj.texture = resources.idleTexture;
-                    obj.currentAnimation = resources.ANIM_PLAYER_IDLE;
-                }
-                break;
-            }   
-        }
 
-        // Add acceleration to the velocity
-        obj.velocity += currentDirection * obj.acceleration * deltaTime;
-        if (std::abs(obj.velocity.x) > obj.maxSpeedX) {
-            obj.velocity.x = currentDirection * obj.maxSpeedX;
-        }
-    }
+		switch (obj.data.player.state)
+		{
+			case PlayerState::idle:
+			{
+				// switching to running state
+				if (currentDirection)
+				{
+					obj.data.player.state = PlayerState::running;
+					obj.texture = res.runTexture;
+					obj.currentAnimation = res.ANIM_PLAYER_RUN;
+				}
+				else
+				{
+					// decelerate
+					if (obj.velocity.x)
+					{
+						const float factor = obj.velocity.x > 0 ? -1.5f : 1.5f;
+						float amount = factor * obj.acceleration.x * deltaTime;
+						if (std::abs(obj.velocity.x) < std::abs(amount))
+						{
+							obj.velocity.x = 0;
+						}
+						else
+						{
+							obj.velocity.x += amount;
+						}
+					}
+				}
+				break;
+			}
+			case PlayerState::running:
+			{
+				// switching to idle state
+				if (!currentDirection)
+				{
+					obj.data.player.state = PlayerState::idle;
+					obj.texture = res.idleTexture;
+					obj.currentAnimation = res.ANIM_PLAYER_IDLE;
+				}
 
-    // Add velocity to the position
-    obj.position += obj.velocity * deltaTime;
+				break;
+			}
+			case PlayerState::jumping:
+			{
+				break;
+			}
+		}
+	}
 
-    // Handle collisions with level objects
-    for (auto &layer : gs.layers) {
-        for (GameObject &objB : layer) {
-            if (&obj != &objB) {
-                checkCollision(state, gs, resources, obj, objB, deltaTime);
-            }
-        }
-    }
+	if (currentDirection)
+	{
+		obj.direction = currentDirection;
+	}
+
+	// physics and collision detection
+	// add acceleration to velocity
+	obj.velocity += currentDirection * obj.acceleration * deltaTime;
+	if (std::abs(obj.velocity.x) > obj.maxSpeedX)
+	{
+		obj.velocity.x = currentDirection * obj.maxSpeedX;
+	}
+
+	// apply gravity
+	if (obj.dynamic)
+	{
+		obj.velocity += glm::vec2(0, 500) * deltaTime * obj.gravityFactor;
+	}
+
+	// handle collisions
+	glm::vec2 tentativePos = obj.position;
+	bool contacts[4]{ false }; // top, right, bottom, left
+
+	for (int axis = 0; axis < 2 && obj.dynamic; ++axis)
+	{
+		// integrate velocity per axis
+		tentativePos[axis] += obj.velocity[axis] * deltaTime;
+
+		for (auto &layer : gs.layers)
+		{
+			for (GameObject &objB : layer)
+			{
+				if (&obj != &objB && objB.collider.w > 0 && objB.collider.h > 0)
+				{
+					SDL_FRect rectA{
+						.x = tentativePos.x + obj.collider.x,
+						.y = tentativePos.y + obj.collider.y,
+						.w = obj.collider.w,
+						.h = obj.collider.h
+					};
+					SDL_FRect rectB{
+						.x = objB.position.x + objB.collider.x,
+						.y = objB.position.y + objB.collider.y,
+						.w = objB.collider.w,
+						.h = objB.collider.h
+					};
+
+					glm::vec2 overlap;
+					if (intersectAABB(rectA, rectB, overlap))
+					{
+						glm::vec2 normal{ 0 };
+						if (axis == 0) // Horizontal collision
+						{
+							if (obj.position.x + obj.collider.x + obj.collider.w <=
+								objB.position.x + objB.collider.x) // right
+							{
+								normal = glm::vec2(-1, 0);
+								contacts[1] = true;
+							}
+							else if (obj.position.x + obj.collider.x >=
+								objB.position.x + objB.collider.x + objB.collider.w) // left
+							{
+								normal = glm::vec2(1, 0);
+								contacts[3] = true;
+							}
+						}
+						else if (axis == 1) // Vertical collision
+						{
+							if (obj.position.y + obj.collider.y + obj.collider.h <=
+								objB.position.y + objB.collider.y) // down
+							{
+								normal = glm::vec2(0, -1);
+								contacts[2] = true;
+							}
+							else if (obj.position.y + obj.collider.y >=
+								objB.position.y + objB.collider.y + objB.collider.h) // up
+							{
+								normal = glm::vec2(0, 1);
+								contacts[0] = true;
+							}
+						}
+						collisionResponse(state, gs, res, obj, objB, tentativePos, normal, overlap, deltaTime);
+					}
+				}
+			}
+		}
+	}
+
+	obj.grounded = contacts[2];
+	if (contacts[2] && !obj.contacts[2])
+	{
+		// landed event
+		if (obj.type == ObjectType::player)
+		{
+			// reset jump state
+			obj.data.player.state = currentDirection ? PlayerState::running : PlayerState::idle;
+			obj.texture = currentDirection ? res.runTexture : res.idleTexture;
+			obj.currentAnimation = currentDirection ? res.ANIM_PLAYER_RUN : res.ANIM_PLAYER_IDLE;
+		}
+	}
+	else if (!contacts[2] && obj.contacts[2])
+	{
+		// leave ground event
+	}
+	// update object's contacts
+	for (int i = 0; i < 4; i++)
+	{
+		obj.contacts[i] = contacts[i];
+	}
+
+	if (obj.type == ObjectType::player)
+	{
+		if (obj.grounded && obj.data.player.jumpBufferTimer > 0.0f)
+		{
+			obj.velocity.y = -200.0f;
+			obj.grounded = false;
+			obj.contacts[2] = false;
+			obj.data.player.state = PlayerState::jumping;
+			obj.data.player.jumpBufferTimer = 0.0f;
+		}
+		else if (obj.data.player.jumpBufferTimer > 0.0f)
+		{
+			obj.data.player.jumpBufferTimer -= deltaTime;
+			if (obj.data.player.jumpBufferTimer < 0.0f)
+			{
+				obj.data.player.jumpBufferTimer = 0.0f;
+			}
+		}
+	}
+
+	// update position after collision checks
+	obj.position = tentativePos;
 }
 
-void collisionResponse(const SDLState &state, GameState &gs, Resources &resources, SDL_FRect rectA, SDL_FRect rectB, SDL_FRect intersection, GameObject &objA, GameObject &objB, float deltaTime) {
+void collisionResponse(const SDLState &state, GameState &gs, Resources &res, GameObject &objA, GameObject &objB, glm::vec2 &tentativePos, glm::vec2 normal, glm::vec2 overlap, float deltaTime)
+{
+	auto resolveCollision = [&objA, &tentativePos, &normal, &overlap]()
+	{
+		tentativePos += normal * overlap;
+	};
 
-    if (objA.type == ObjectType::player) {
-        switch (objB.type) {
-            case ObjectType::level: {
-                
-                if (intersection.w < intersection.h) {
-                    if (objA.velocity.x > 0) {              // Going to the right
-                        objA.position.x -= intersection.w;     // Move the player back to the left by the width of the intersection
-                    } else if (objA.velocity.x < 0) {   // Going to the left
-                        objA.position.x += intersection.w;     // Move the player back to the right by the width of the intersection
-                    }
-                    objA.velocity.x = 0;
-                } else if (intersection.h < intersection.w) {
-                    // Vertical collision
-                    if (objA.velocity.y > 0) {
-                        objA.position.y -= intersection.h; // Move the player back up by the height of the intersection
-                    } else if (objA.velocity.y < 0) {
-                        objA.position.y += intersection.h; // Move the player back down by the height of the intersection
-                    }
-                    objA.velocity.y = 0;
-                }
-                break;
-            }
-        }
-    }
+	auto clearVelocity = [&objA, &tentativePos, &normal, &overlap]()
+	{
+		if (normal.x != 0)
+		{
+			objA.velocity.x = 0;
+		}
+		else if (normal.y != 0)
+		{
+			objA.velocity.y = 0;
+		}
+	};
+
+	if (objA.type == ObjectType::player)
+	{
+		if (objB.type == ObjectType::level)
+		{
+			clearVelocity();
+			resolveCollision();
+		}
+	}
 }
 
-void checkCollision(const SDLState &state, GameState &gs, Resources &resources, GameObject &a, GameObject &b, float deltaTime) {
+// void checkCollision(const SDLState &state, GameState &gs, Resources &resources, GameObject &a, GameObject &b, float deltaTime) {
     
-    SDL_FRect rectA {
-        .x = a.position.x + a.collisionBox.x,
-        .y = a.position.y + a.collisionBox.y,
-        .w = a.collisionBox.w,
-        .h = a.collisionBox.h
-    };
+//     SDL_FRect rectA {
+//         .x = a.position.x + a.collider.x,
+//         .y = a.position.y + a.collider.y,
+//         .w = a.collider.w,
+//         .h = a.collider.h
+//     };
 
-    SDL_FRect rectB {
-        .x = b.position.x, .y = b.position.y,
-        .w = TILE_SIZE, .h = TILE_SIZE
-    };
+//     SDL_FRect rectB {
+//         .x = b.position.x + b.collider.x,
+//         .y = b.position.y + b.collider.y,
+//         .w = b.collider.w,
+//         .h = b.collider.h
+//     };
 
-    SDL_FRect intersection { 0 };
-    if (SDL_GetRectIntersectionFloat(&rectA, &rectB, &intersection)) {
-        // Found intersection, resolve collision
-        collisionResponse(state, gs, resources, rectA, rectB, intersection, a, b, deltaTime);
-    }
+//     SDL_FRect intersection { 0 };
+//     if (SDL_GetRectIntersectionFloat(&rectA, &rectB, &intersection)) {
+//         // Found intersection, resolve collision
+//         collisionResponse(state, gs, resources, rectA, rectB, intersection, a, b, deltaTime);
+//     }
+// }
+
+bool intersectAABB(const SDL_FRect &a, const SDL_FRect &b, glm::vec2 &overlap)
+{
+	const float minXA = a.x;
+	const float maxXA = a.x + a.w;
+	const float minYA = a.y;
+	const float maxYA = a.y + a.h;
+	const float minXB = b.x;
+	const float maxXB = b.x + b.w;
+	const float minYB = b.y;
+	const float maxYB = b.y + b.h;
+
+	if ((minXA < maxXB && maxXA > minXB) &&
+		(minYA < maxYB && maxYA > minYB))
+	{
+		overlap.x = std::min(maxXA - minXB, maxXB - minXA);
+		overlap.y = std::min(maxYA - minYB, maxYB - minYA);
+		return true;
+	}
+	return false;
 }
 
 void createTiles(const SDLState &state, GameState &gs, const Resources &resources) {
@@ -373,7 +536,7 @@ void createTiles(const SDLState &state, GameState &gs, const Resources &resource
         o.type = type;
         o.position = glm::vec2(col * TILE_SIZE, state.logicalHeight - (MAP_ROWS - row) * TILE_SIZE);
         o.texture = texture;
-        o.collisionBox = { .x = 0.0f, .y = 0.0f, .w = TILE_SIZE, .h = TILE_SIZE };
+        o.collider = { .x = 0.0f, .y = 0.0f, .w = TILE_SIZE, .h = TILE_SIZE };
         return o;
     };
 
@@ -402,11 +565,30 @@ void createTiles(const SDLState &state, GameState &gs, const Resources &resource
                     player.acceleration = glm::vec2(300.0f, 0.0f);
                     player.maxSpeedX = 100.0f;
                     player.dynamic = true;
-                    player.collisionBox = { .x = 8.0f, .y = 8.0f, .w = 16.0f, .h = 22.0f };
+                    player.collider = { .x = 8.0f, .y = 8.0f, .w = 16.0f, .h = 22.0f };
                     gs.layers[LAYER_IDX_CHARACTERS].push_back(player);
+                    gs.playerIndex = gs.layers[LAYER_IDX_CHARACTERS].size() - 1; // Store the index of the player in the characters layer
                     break;
                 }
             }
         }
     }
+    assert(gs.playerIndex != -1);
+}
+
+void handleKeyInput(const SDLState &state, GameState &gs, GameObject &obj,
+	SDL_Scancode key, bool keyDown)
+{
+	if (obj.type == ObjectType::player && key == SDL_SCANCODE_SPACE)
+	{
+		if (keyDown && !obj.data.player.jumpKeyHeld)
+		{
+			obj.data.player.jumpBufferTimer = 0.12f;
+			obj.data.player.jumpKeyHeld = true;
+		}
+		else if (!keyDown)
+		{
+			obj.data.player.jumpKeyHeld = false;
+		}
+	}
 }

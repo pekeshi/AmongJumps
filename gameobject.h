@@ -4,53 +4,58 @@
 #include <SDL3/SDL.h>
 #include "animations.h"
 
-enum class PlayerState {
-    idle,
-    running,
-    jumping,
+enum class PlayerState
+{
+	idle, running, jumping
 };
 
-struct PlayerData {
-    PlayerState state;
-    PlayerData() {
-        state = PlayerState::idle;
-    }
+struct PlayerData
+{
+	PlayerState state;
+	float jumpBufferTimer;
+	bool jumpKeyHeld;
+	PlayerData() : state(PlayerState::idle), jumpBufferTimer(0.0f), jumpKeyHeld(false) {}
 };
 
 struct LevelData {};
-struct EnemyData {};
 
-union ObjectData {
-    PlayerData player;
-    LevelData level;
-    EnemyData enemy;
+union ObjectData
+{
+	PlayerData player;
+	LevelData level;
 };
 
-enum class ObjectType {
-    player,
-    level,
-    enemy
+enum class ObjectType
+{
+	player, level
 };
 
-struct GameObject {
-    ObjectType type;
-    ObjectData data;
-    glm::vec2 position, velocity, acceleration;
-    float direction;
-    float maxSpeedX;
-    std::vector<Animation> animations;
-    int currentAnimation;
-    SDL_Texture* texture;
-    bool dynamic;
-    SDL_FRect collisionBox;
+struct GameObject
+{
+	ObjectType type;
+	ObjectData data;
+	glm::vec2 position, velocity, acceleration;
+	bool contacts[4]; // Top, Right, Bottom, Left
+	float direction;
+	float maxSpeedX;
+	std::vector<Animation> animations;
+	int currentAnimation;
+	SDL_Texture *texture;
+	bool dynamic;
+	bool grounded;
+	SDL_FRect collider;
+	float gravityFactor;
 
-    GameObject() : data{.level = LevelData()}, collisionBox{0.0f, 0.0f, 32.0f, 32.0f} {
-        type = ObjectType::level;
-        direction = 1.0f;
-        maxSpeedX = 0.0f;
-        position = velocity = acceleration = glm::vec2(0.0f, 0.0f);
-        currentAnimation = -1;
-        texture = nullptr;
-        dynamic = false;
-    }
+	GameObject() : data{ .level = LevelData() }, collider{ 0 }, contacts{false}
+	{
+		type = ObjectType::level;
+		direction = 1;
+		maxSpeedX = 0;
+		position = velocity = acceleration = glm::vec2(0);
+		currentAnimation = -1;
+		texture = nullptr;
+		dynamic = false;
+		grounded = false;
+		gravityFactor = 1;
+	}
 };
