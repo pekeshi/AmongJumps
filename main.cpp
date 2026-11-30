@@ -30,9 +30,11 @@ const int TILE_SIZE = 32;
 struct GameState {
     std::array<std::vector<GameObject>, 2> layers;
     int playerIndex;
+    SDL_FRect mapViewport; // The viewport for the map, used for camera movement
 
-    GameState() {
+    GameState(const SDLState &state ) {
         playerIndex = -1; // Will change this when loading maps
+        mapViewport = SDL_FRect { .x = 0, .y = 0, .w = static_cast<float>(state.logicalWidth), .h = static_cast<float>(state.logicalHeight) };
     }
 
     GameObject &player() {
@@ -45,10 +47,11 @@ void drawObject(const SDLState &state, GameState &gs, GameObject &obj, float del
 struct Resources {
     const int ANIM_PLAYER_IDLE = 0;
     const int ANIM_PLAYER_RUN = 1;
+    const int ANIM_PLAYER_SLIDE = 2;
     std::vector<Animation> animations;
 
     std::vector<SDL_Texture*> textures;
-    SDL_Texture *idleTexture, *runTexture, *groundTexture, *grassTexture, *stoneTexture, *brickTexture;
+    SDL_Texture *idleTexture, *runTexture, *slideTexture, *groundTexture, *grassTexture, *stoneTexture, *brickTexture;
 
     SDL_Texture* loadTexture(SDL_Renderer* renderer, const std::string &filepath) {
         SDL_Texture* texture = IMG_LoadTexture(renderer, filepath.c_str());
@@ -58,16 +61,18 @@ struct Resources {
     };
 
     void load(SDLState& state) {
-        animations.resize(2);
+        animations.resize(3);
         animations[ANIM_PLAYER_IDLE] = Animation(1, 1.0f);
         animations[ANIM_PLAYER_RUN] = Animation(2, 0.5f);
+		animations[ANIM_PLAYER_SLIDE] = Animation(1, 1.0f);
 
-        idleTexture = loadTexture(state.renderer,   "assets/idle.png");
-        runTexture = loadTexture(state.renderer,    "assets/run.png");
-        groundTexture = loadTexture(state.renderer, "assets/tiles/ground.png");
-        grassTexture = loadTexture(state.renderer,  "assets/tiles/grass.png");
-        stoneTexture = loadTexture(state.renderer,  "assets/tiles/stone.png");
-        brickTexture = loadTexture(state.renderer,  "assets/tiles/brick.png");
+        idleTexture     = loadTexture(state.renderer,   "assets/idle.png");
+        runTexture      = loadTexture(state.renderer,   "assets/run.png");
+        slideTexture    = loadTexture(state.renderer,   "assets/slide.png");
+        groundTexture   = loadTexture(state.renderer,   "assets/tiles/ground.png");
+        grassTexture    = loadTexture(state.renderer,   "assets/tiles/grass.png");
+        stoneTexture    = loadTexture(state.renderer,   "assets/tiles/stone.png");
+        brickTexture    = loadTexture(state.renderer,   "assets/tiles/brick.png");
     }
 
     void unload() {
@@ -104,7 +109,7 @@ int main(int argc, char* argv[]) {
     resources.load(state);
 
     // Setup game data
-    GameState gs;
+    GameState gs(state);
     createTiles(state, gs, resources);
 
     uint64_t prevTime = SDL_GetTicks();
@@ -154,6 +159,9 @@ int main(int argc, char* argv[]) {
                 }
             }
         }
+
+        // Calculate viewport position
+        gs.mapViewport.x = (gs.player().position.x + TILE_SIZE / 2.0f) - gs.mapViewport.w / 2.0f;
 
         // Perform drawing commands
         SDL_SetRenderDrawColor(state.renderer, gray.r, gray.g, gray.b, gray.a);
@@ -235,7 +243,7 @@ void drawObject(const SDLState &state, GameState &gs, GameObject &obj, float del
     float srcX = obj.currentAnimation != -1 ? obj.animations[obj.currentAnimation].currentFrame() * spriteSize : 0.0f;
 
     SDL_FRect src = { .x = srcX, .y = 0, .w = spriteSize, .h = spriteSize };
-    SDL_FRect dst = { .x = obj.position.x, .y = obj.position.y, .w = spriteSize, .h = spriteSize };
+    SDL_FRect dst = { .x = obj.position.x - gs.mapViewport.x, .y = obj.position.y - gs.mapViewport.y, .w = spriteSize, .h = spriteSize };
 
     SDL_FlipMode flipMode = obj.direction == -1.0f ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE;
     SDL_RenderTextureRotated(state.renderer, obj.texture, &src, &dst, 0, nullptr, flipMode);
@@ -255,6 +263,15 @@ void update(const SDLState &state, GameState &gs, Resources &res, GameObject &ob
 			currentDirection += 1;
 		}
 
+		const bool reversing = obj.grounded && currentDirection != 0.0f && obj.velocity.x * currentDirection < 0.0f;
+		if (reversing)
+		{
+			obj.data.player.slideTimer = 0.45f;
+		}
+		else if (obj.data.player.slideTimer > 0.0f)
+		{
+			obj.data.player.slideTimer = std::max(0.0f, obj.data.player.slideTimer - deltaTime);
+		}
 
 		switch (obj.data.player.state)
 		{
@@ -291,10 +308,16 @@ void update(const SDLState &state, GameState &gs, Resources &res, GameObject &ob
 				// switching to idle state
 				if (!currentDirection)
 				{
-					obj.data.player.state = PlayerState::idle;
-					obj.texture = res.idleTexture;
-					obj.currentAnimation = res.ANIM_PLAYER_IDLE;
+                    obj.data.player.state = PlayerState::idle;
 				}
+
+				if (obj.data.player.slideTimer > 0.0f) {
+                    obj.texture = res.slideTexture;
+                    obj.currentAnimation = res.ANIM_PLAYER_SLIDE;
+                } else {
+                    obj.texture = res.runTexture;
+                    obj.currentAnimation = res.ANIM_PLAYER_RUN;
+                }
 
 				break;
 			}
@@ -437,6 +460,25 @@ void update(const SDLState &state, GameState &gs, Resources &res, GameObject &ob
 
 	// update position after collision checks
 	obj.position = tentativePos;
+
+	if (obj.type == ObjectType::player)
+	{
+		if (obj.data.player.state != PlayerState::jumping && obj.data.player.slideTimer > 0.0f)
+		{
+			obj.texture = res.slideTexture;
+			obj.currentAnimation = res.ANIM_PLAYER_SLIDE;
+		}
+		else if (obj.data.player.state == PlayerState::running)
+		{
+			obj.texture = res.runTexture;
+			obj.currentAnimation = res.ANIM_PLAYER_RUN;
+		}
+		else
+		{
+			obj.texture = res.idleTexture;
+			obj.currentAnimation = res.ANIM_PLAYER_IDLE;
+		}
+	}
 }
 
 void collisionResponse(const SDLState &state, GameState &gs, Resources &res, GameObject &objA, GameObject &objB, glm::vec2 &tentativePos, glm::vec2 normal, glm::vec2 overlap, float deltaTime)
@@ -515,20 +557,19 @@ bool intersectAABB(const SDL_FRect &a, const SDL_FRect &b, glm::vec2 &overlap)
 void createTiles(const SDLState &state, GameState &gs, const Resources &resources) {
 
     /*
-    1 - Ground
-    2 - Stone
-    3 - Enemy
-    4 - Player
-    5 - Grass
-    6 - Brick
+    1 - Grass
+    2 - Ground
+    3 - Player
+    4 - Stone
+    5 - Brick
     */
 
     short map[MAP_ROWS][MAP_COLS] = {
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0 , 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 4, 0, 0, 4, 4, 4, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 4, 4, 0, 0, 0, 0, 0, 0, 0, 5, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
     };
 
     const auto createObject = [&state](int row, int col, SDL_Texture* texture, ObjectType type) {
@@ -543,19 +584,19 @@ void createTiles(const SDLState &state, GameState &gs, const Resources &resource
     for (int row = 0; row < MAP_ROWS; ++row) {
         for (int col = 0; col < MAP_COLS; ++col) {
             switch (map[row][col]) {
-                case 1: // Ground
+                case 1: // Grass
                 {
                     GameObject o = createObject(row, col, resources.grassTexture, ObjectType::level);
                     gs.layers[LAYER_IDX_LEVEL].push_back(o);
                     break;
                 }
-                case 2: // Stone
+                case 2: // Ground
                 {
-                    GameObject o = createObject(row, col, resources.stoneTexture, ObjectType::level);
+                    GameObject o = createObject(row, col, resources.groundTexture, ObjectType::level);
                     gs.layers[LAYER_IDX_LEVEL].push_back(o);
                     break;
                 }
-                case 4: // Player
+                case 3: // Player
                 {
                     // Create our player
                     GameObject player = createObject(row, col, resources.idleTexture, ObjectType::player);
@@ -565,15 +606,27 @@ void createTiles(const SDLState &state, GameState &gs, const Resources &resource
                     player.acceleration = glm::vec2(300.0f, 0.0f);
                     player.maxSpeedX = 100.0f;
                     player.dynamic = true;
-                    player.collider = { .x = 8.0f, .y = 8.0f, .w = 16.0f, .h = 22.0f };
+					player.collider = { .x = 8.0f, .y = 10.0f, .w = 16.0f, .h = 20.0f };
                     gs.layers[LAYER_IDX_CHARACTERS].push_back(player);
                     gs.playerIndex = gs.layers[LAYER_IDX_CHARACTERS].size() - 1; // Store the index of the player in the characters layer
+                    break;
+                }
+                case 4: // Stone
+                {
+                    GameObject o = createObject(row, col, resources.stoneTexture, ObjectType::level);
+                    gs.layers[LAYER_IDX_LEVEL].push_back(o);
+                    break;
+                }
+                case 5: // Brick
+                {
+                    GameObject o = createObject(row, col, resources.brickTexture, ObjectType::level);
+                    gs.layers[LAYER_IDX_LEVEL].push_back(o);
                     break;
                 }
             }
         }
     }
-    assert(gs.playerIndex != -1);
+    assert(gs.playerIndex != -1 && "Player not found in the map!");
 }
 
 void handleKeyInput(const SDLState &state, GameState &gs, GameObject &obj,
