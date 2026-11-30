@@ -29,12 +29,16 @@ const int TILE_SIZE = 32;
 
 struct GameState {
     std::array<std::vector<GameObject>, 2> layers;
+    std::vector<GameObject> backgroundTiles;
+    std::vector<GameObject> foregroundTiles;
     int playerIndex;
     SDL_FRect mapViewport; // The viewport for the map, used for camera movement
+    float bg2Scroll, bg3Scroll, bg4Scroll;
 
     GameState(const SDLState &state ) {
         playerIndex = -1; // Will change this when loading maps
         mapViewport = SDL_FRect { .x = 0, .y = 0, .w = static_cast<float>(state.logicalWidth), .h = static_cast<float>(state.logicalHeight) };
+        bg2Scroll = bg3Scroll = bg4Scroll = 0.0f;
     }
 
     GameObject &player() {
@@ -51,7 +55,18 @@ struct Resources {
     std::vector<Animation> animations;
 
     std::vector<SDL_Texture*> textures;
-    SDL_Texture *idleTexture, *runTexture, *slideTexture, *groundTexture, *grassTexture, *stoneTexture, *brickTexture;
+    SDL_Texture *idleTexture,
+                *runTexture,
+                *slideTexture,
+                *groundTexture,
+                *grassTexture,
+                *fgGrassTexture,
+                *stoneTexture,
+                *brickTexture,
+                *texBg1,
+                *texBg2,
+                *texBg3,
+                *texBg4;
 
     SDL_Texture* loadTexture(SDL_Renderer* renderer, const std::string &filepath) {
         SDL_Texture* texture = IMG_LoadTexture(renderer, filepath.c_str());
@@ -71,8 +86,13 @@ struct Resources {
         slideTexture    = loadTexture(state.renderer,   "assets/slide.png");
         groundTexture   = loadTexture(state.renderer,   "assets/tiles/ground.png");
         grassTexture    = loadTexture(state.renderer,   "assets/tiles/grass.png");
+        fgGrassTexture  = loadTexture(state.renderer,   "assets/tiles/foregroundgrass.png");
         stoneTexture    = loadTexture(state.renderer,   "assets/tiles/stone.png");
         brickTexture    = loadTexture(state.renderer,   "assets/tiles/brick.png");
+        texBg1          = loadTexture(state.renderer,   "assets/bg/bg_layer1.png");
+        texBg2          = loadTexture(state.renderer,   "assets/bg/bg_layer2.png");
+        texBg3          = loadTexture(state.renderer,   "assets/bg/bg_layer3.png");
+        texBg4          = loadTexture(state.renderer,   "assets/bg/bg_layer4.png");
     }
 
     void unload() {
@@ -91,6 +111,7 @@ bool intersectAABB(const SDL_FRect &a, const SDL_FRect &b, glm::vec2 &overlap);
 void collisionResponse(const SDLState &state, GameState &gs, Resources &res, GameObject &objA, GameObject &objB, glm::vec2 &tentativePos, glm::vec2 normal, glm::vec2 overlap, float deltaTime);
 void checkCollision(const SDLState &state, GameState &gs, Resources &res, GameObject &a, GameObject &b, float deltaTime);
 void handleKeyInput(const SDLState &state, GameState &gs, GameObject &obj, SDL_Scancode key, bool keyDown);
+void drawParallaxBackground(SDL_Renderer* renderer, SDL_Texture* texture, float xVelocity, float &scrollPos, float scrollFactor, float deltaTime);
 
 int main(int argc, char* argv[]) {
 
@@ -167,11 +188,37 @@ int main(int argc, char* argv[]) {
         SDL_SetRenderDrawColor(state.renderer, gray.r, gray.g, gray.b, gray.a);
         SDL_RenderClear(state.renderer);
 
+        // Draw background layers
+        SDL_RenderTexture(state.renderer, resources.texBg1, nullptr, nullptr);
+        drawParallaxBackground(state.renderer, resources.texBg4, gs.player().velocity.x, gs.bg4Scroll, 0.075f, deltaTime);
+        drawParallaxBackground(state.renderer, resources.texBg3, gs.player().velocity.x, gs.bg3Scroll, 0.150f, deltaTime);
+        drawParallaxBackground(state.renderer, resources.texBg2, gs.player().velocity.x, gs.bg2Scroll, 0.3f, deltaTime);
+        
+        // Draw background tiles
+        for (GameObject &obj : gs.backgroundTiles) {
+            SDL_FRect dst {
+                .x = obj.position.x - gs.mapViewport.x, .y = obj.position.y - gs.mapViewport.y,
+                .w = static_cast<float>(obj.texture->w), .h = static_cast<float>(obj.texture->h)
+            };
+
+            SDL_RenderTexture(state.renderer, obj.texture, nullptr, &dst);
+        }
+        
         // Draw all game objects
         for (auto &layer : gs.layers) {
             for (GameObject &obj : layer) {
                 drawObject(state, gs, obj, deltaTime);
             }
+        }
+
+        // Draw foreground tiles
+        for (GameObject &obj : gs.foregroundTiles) {
+            SDL_FRect dst {
+                .x = obj.position.x - gs.mapViewport.x, .y = obj.position.y - gs.mapViewport.y,
+                .w = static_cast<float>(obj.texture->w), .h = static_cast<float>(obj.texture->h)
+            };
+
+            SDL_RenderTexture(state.renderer, obj.texture, nullptr, &dst);
         }
 
         // Display some debug info
@@ -557,75 +604,103 @@ bool intersectAABB(const SDL_FRect &a, const SDL_FRect &b, glm::vec2 &overlap)
 void createTiles(const SDLState &state, GameState &gs, const Resources &resources) {
 
     /*
-    1 - Grass
-    2 - Ground
-    3 - Player
+    1 - Ground
+    2 - Grass
+    3 - Foreground Grass
     4 - Stone
     5 - Brick
+    6 - Player
     */
 
     short map[MAP_ROWS][MAP_COLS] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 4, 4, 4, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        6, 0, 0, 4, 0, 0, 4, 4, 4, 0, 0, 0, 4, 4, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 4, 4, 0, 0, 0, 0, 0, 0, 0, 4, 4, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    };
+
+    short foreground[MAP_ROWS][MAP_COLS] = {
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0 , 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 4, 0, 0, 4, 4, 4, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 4, 4, 0, 0, 0, 0, 0, 0, 0, 5, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        3, 3, 0, 0, 3, 3, 3, 3, 3, 3, 3, 0, 0, 0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
     };
 
-    const auto createObject = [&state](int row, int col, SDL_Texture* texture, ObjectType type) {
-        GameObject o;
-        o.type = type;
-        o.position = glm::vec2(col * TILE_SIZE, state.logicalHeight - (MAP_ROWS - row) * TILE_SIZE);
-        o.texture = texture;
-        o.collider = { .x = 0.0f, .y = 0.0f, .w = TILE_SIZE, .h = TILE_SIZE };
-        return o;
+    short background[MAP_ROWS][MAP_COLS] = {
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 5, 5, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
     };
 
-    for (int row = 0; row < MAP_ROWS; ++row) {
-        for (int col = 0; col < MAP_COLS; ++col) {
-            switch (map[row][col]) {
-                case 1: // Grass
-                {
-                    GameObject o = createObject(row, col, resources.grassTexture, ObjectType::level);
-                    gs.layers[LAYER_IDX_LEVEL].push_back(o);
-                    break;
-                }
-                case 2: // Ground
-                {
-                    GameObject o = createObject(row, col, resources.groundTexture, ObjectType::level);
-                    gs.layers[LAYER_IDX_LEVEL].push_back(o);
-                    break;
-                }
-                case 3: // Player
-                {
-                    // Create our player
-                    GameObject player = createObject(row, col, resources.idleTexture, ObjectType::player);
-                    player.data.player = PlayerData();
-                    player.animations = resources.animations;
-                    player.currentAnimation = resources.ANIM_PLAYER_IDLE;
-                    player.acceleration = glm::vec2(300.0f, 0.0f);
-                    player.maxSpeedX = 100.0f;
-                    player.dynamic = true;
-					player.collider = { .x = 8.0f, .y = 10.0f, .w = 16.0f, .h = 20.0f };
-                    gs.layers[LAYER_IDX_CHARACTERS].push_back(player);
-                    gs.playerIndex = gs.layers[LAYER_IDX_CHARACTERS].size() - 1; // Store the index of the player in the characters layer
-                    break;
-                }
-                case 4: // Stone
-                {
-                    GameObject o = createObject(row, col, resources.stoneTexture, ObjectType::level);
-                    gs.layers[LAYER_IDX_LEVEL].push_back(o);
-                    break;
-                }
-                case 5: // Brick
-                {
-                    GameObject o = createObject(row, col, resources.brickTexture, ObjectType::level);
-                    gs.layers[LAYER_IDX_LEVEL].push_back(o);
-                    break;
+    const auto loadMap = [&state, &gs, &resources](short layer[MAP_ROWS][MAP_COLS]) {
+        const auto createObject = [&state](int row, int col, SDL_Texture* texture, ObjectType type) {
+            GameObject o;
+            o.type = type;
+            o.position = glm::vec2(col * TILE_SIZE, state.logicalHeight - (MAP_ROWS - row) * TILE_SIZE);
+            o.texture = texture;
+            o.collider = { .x = 0.0f, .y = 0.0f, .w = TILE_SIZE, .h = TILE_SIZE };
+            return o;
+        };
+
+        for (int row = 0; row < MAP_ROWS; ++row) {
+            for (int col = 0; col < MAP_COLS; ++col) {
+                switch (layer[row][col]) {
+                    case 1: // Ground
+                    {
+                        GameObject o = createObject(row, col, resources.groundTexture, ObjectType::level);
+                        gs.layers[LAYER_IDX_LEVEL].push_back(o);
+                        break;
+                    }
+                    case 2: // Grass
+                    {
+                        GameObject o = createObject(row, col, resources.grassTexture, ObjectType::level);
+                        gs.layers[LAYER_IDX_LEVEL].push_back(o);
+                        break;
+                    }
+                    case 3: // Foreground grass
+                    {
+                        GameObject o = createObject(row, col, resources.fgGrassTexture, ObjectType::level);
+                        gs.foregroundTiles.push_back(o);
+                        break;
+                    }
+                    case 4: // Stone
+                    {
+                        GameObject o = createObject(row, col, resources.stoneTexture, ObjectType::level);
+                        gs.layers[LAYER_IDX_LEVEL].push_back(o);
+                        break;
+                    }
+                    case 5: // Brick
+                    {
+                        GameObject o = createObject(row, col, resources.brickTexture, ObjectType::level);
+                        gs.backgroundTiles.push_back(o);
+                        break;
+                    }
+                    case 6: // Player
+                    {
+                        // Create our player
+                        GameObject player = createObject(row, col, resources.idleTexture, ObjectType::player);
+                        player.data.player = PlayerData();
+                        player.animations = resources.animations;
+                        player.currentAnimation = resources.ANIM_PLAYER_IDLE;
+                        player.acceleration = glm::vec2(300.0f, 0.0f);
+                        player.maxSpeedX = 100.0f;
+                        player.dynamic = true;
+                        player.collider = { .x = 8.0f, .y = 10.0f, .w = 16.0f, .h = 20.0f };
+                        gs.layers[LAYER_IDX_CHARACTERS].push_back(player);
+                        gs.playerIndex = gs.layers[LAYER_IDX_CHARACTERS].size() - 1; // Store the index of the player in the characters layer
+                        break;
+                    }
                 }
             }
         }
-    }
+    };
+    loadMap(map);
+    loadMap(foreground);
+    loadMap(background);
     assert(gs.playerIndex != -1 && "Player not found in the map!");
 }
 
@@ -645,3 +720,21 @@ void handleKeyInput(const SDLState &state, GameState &gs, GameObject &obj,
 		}
 	}
 }
+
+void drawParallaxBackground(SDL_Renderer* renderer, SDL_Texture* texture, float xVelocity, float &scrollPos, float scrollFactor, float deltaTime) {
+    scrollPos -= xVelocity * scrollFactor * deltaTime;
+
+    if (scrollPos <= -texture->w) {
+        scrollPos = 0;
+    }
+
+    SDL_FRect dst {
+        .x = scrollPos,
+        .y = 32,
+        .w = texture->w * 2.0f,
+        .h = static_cast<float>(texture->h)
+    };
+
+    SDL_RenderTextureTiled(renderer, texture, nullptr, 1, &dst);
+}
+
