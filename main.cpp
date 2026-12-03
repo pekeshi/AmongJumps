@@ -35,11 +35,13 @@ struct GameState {
     int playerIndex;
     SDL_FRect mapViewport; // The viewport for the map, used for camera movement
     float bg2Scroll, bg3Scroll, bg4Scroll;
+    bool debugMode = false;
 
     GameState(const SDLState &state ) {
         playerIndex = -1; // Will change this when loading maps
         mapViewport = SDL_FRect { .x = 0, .y = 0, .w = static_cast<float>(state.logicalWidth), .h = static_cast<float>(state.logicalHeight) };
         bg2Scroll = bg3Scroll = bg4Scroll = 0.0f;
+        debugMode = false;
     }
 
     GameObject &player() {
@@ -189,6 +191,9 @@ int main(int argc, char* argv[]) {
                 }
                 case SDL_EVENT_KEY_UP: {
                     handleKeyInput(state, gs, gs.player(), event.key.scancode, false);
+                    if (event.key.scancode == SDL_SCANCODE_F12) {
+                        gs.debugMode = !gs.debugMode;
+                    }
                     break;
                 }
             }
@@ -257,10 +262,6 @@ int main(int argc, char* argv[]) {
 
             SDL_RenderTexture(state.renderer, obj.texture, nullptr, &dst);
         }
-
-        // Display some debug info
-        SDL_SetRenderDrawColor(state.renderer, white.r, white.g, white.b, white.a);
-        SDL_RenderDebugText(state.renderer, 5, 5, std::format("State: {}, Bullets: {}, Grounded: {}", static_cast<int>(gs.player().data.player.state), gs.spits.size(), gs.player().grounded).c_str());
         
         SDL_RenderPresent(state.renderer);
         prevTime = nowTime;
@@ -331,6 +332,31 @@ void drawObject(const SDLState &state, GameState &gs, GameObject &obj, float wid
 
     SDL_FlipMode flipMode = obj.direction == -1.0f ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE;
     SDL_RenderTextureRotated(state.renderer, obj.texture, &src, &dst, 0, nullptr, flipMode);
+
+    if (gs.debugMode) {
+        SDL_SetRenderDrawColor(state.renderer, white.r, white.g, white.b, white.a);
+        SDL_RenderDebugText(state.renderer, 5, 5, std::format("State: {}, Bullets: {}, Grounded: {}", static_cast<int>(gs.player().data.player.state), gs.spits.size(), gs.player().grounded).c_str());
+
+        SDL_FRect rectA {
+            .x = obj.position.x + obj.collider.x - gs.mapViewport.x,
+            .y = obj.position.y + obj.collider.y - gs.mapViewport.y,
+            .w = obj.collider.w,
+            .h = obj.collider.h
+        };
+
+        // Draw player collider
+        SDL_FRect playerCollider {
+            .x = gs.player().position.x + gs.player().collider.x - gs.mapViewport.x,
+            .y = gs.player().position.y + gs.player().collider.y - gs.mapViewport.y,
+            .w = gs.player().collider.w,
+            .h = gs.player().collider.h
+        };
+
+        SDL_SetRenderDrawBlendMode(state.renderer, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(state.renderer, red.r, red.g, red.b, red.a);
+        SDL_RenderFillRect(state.renderer, &rectA);
+        SDL_SetRenderDrawBlendMode(state.renderer, SDL_BLENDMODE_NONE);
+    }
 }
 
 void update(const SDLState &state, GameState &gs, Resources &res, GameObject &obj, float deltaTime)
